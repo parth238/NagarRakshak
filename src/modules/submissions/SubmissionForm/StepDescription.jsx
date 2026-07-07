@@ -12,12 +12,6 @@ function blobToDataUrl(blob) {
   });
 }
 
-const LANGUAGE_OPTIONS = [
-  { value: 'en', label: 'English' },
-  { value: 'hi', label: 'हिन्दी (Hindi)' },
-  { value: 'te', label: 'తెలుగు (Telugu)' },
-  { value: 'hi-en', label: 'Hinglish (mixed Hindi-English)' },
-];
 
 export default function StepDescription({
   description,
@@ -42,6 +36,63 @@ export default function StepDescription({
   const [playing, setPlaying] = useState(false);
   const [error, setError] = useState('');
   const [micSupported, setMicSupported] = useState(true);
+  
+  const [isDictating, setIsDictating] = useState(false);
+  const dictationRef = useRef(null);
+
+  useEffect(() => {
+    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (SpeechRecognition) {
+      const recognition = new SpeechRecognition();
+      recognition.continuous = true;
+      recognition.interimResults = false;
+      
+      recognition.onresult = (event) => {
+        let finalTranscript = '';
+        for (let i = event.resultIndex; i < event.results.length; ++i) {
+          if (event.results[i].isFinal) {
+            finalTranscript += event.results[i][0].transcript;
+          }
+        }
+        if (finalTranscript) {
+          setDescription((prev) => {
+            const space = prev && !prev.endsWith(' ') && !prev.endsWith('\n') ? ' ' : '';
+            return prev + space + finalTranscript;
+          });
+        }
+      };
+
+      recognition.onerror = (event) => {
+        console.error('Dictation error:', event.error);
+        setIsDictating(false);
+      };
+
+      recognition.onend = () => {
+        setIsDictating(false);
+      };
+      
+      dictationRef.current = recognition;
+    }
+  }, [setDescription]);
+
+  const toggleDictation = () => {
+    if (!dictationRef.current) {
+      setError('Speech-to-text is not supported in this browser. Try Chrome or Safari.');
+      return;
+    }
+    
+    if (isDictating) {
+      dictationRef.current.stop();
+      setIsDictating(false);
+    } else {
+      try {
+        dictationRef.current.start();
+        setIsDictating(true);
+      } catch (e) {
+        console.error(e);
+      }
+    }
+  };
 
   useEffect(() => {
     setMicSupported(
@@ -56,8 +107,11 @@ export default function StepDescription({
       if (timerRef.current) clearInterval(timerRef.current);
       mediaRecorderRef.current?.state === 'recording' && mediaRecorderRef.current.stop();
       streamRef.current?.getTracks().forEach((t) => t.stop());
+      if (dictationRef.current && isDictating) {
+        dictationRef.current.stop();
+      }
     };
-  }, []);
+  }, [isDictating]);
 
   const stopStream = () => {
     streamRef.current?.getTracks().forEach((t) => t.stop());
@@ -154,7 +208,7 @@ export default function StepDescription({
     clearVoiceNote();
   };
 
-  const charCount = description.trim().length;
+  const charCount = String(description ?? '').trim().length;
   const formatTime = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
   const noPhotoNeedsLongerText = reportWithoutPhoto && !voiceNoteBase64;
 
@@ -191,36 +245,39 @@ export default function StepDescription({
         </p>
       )}
 
-      <div className="mb-4">
-        <label htmlFor="language" className="mb-1.5 block text-sm text-text-secondary">
-          Language you're writing/speaking in
-        </label>
-        <select
-          id="language"
-          className="input-field"
-          value={language || 'en'}
-          onChange={(e) => setLanguage(e.target.value)}
-        >
-          {LANGUAGE_OPTIONS.map((opt) => (
-            <option key={opt.value} value={opt.value}>
-              {opt.label}
-            </option>
-          ))}
-        </select>
-        <p className="mt-1.5 text-xs text-text-muted">
-          Helps staff read your submission correctly. Full translation/voice support for more
-          languages is being expanded.
-        </p>
-      </div>
 
-      <textarea
-        id="description"
-        className="input-field min-h-[160px] resize-y"
-        value={description}
-        onChange={(e) => setDescription(e.target.value)}
-        placeholder="e.g. Large pothole near the bus stop has damaged two vehicles. Water collects here when it rains."
-        rows={6}
-      />
+      <div className="relative">
+        <textarea
+          id="description"
+          className="input-field min-h-[160px] resize-y pb-12"
+          value={description}
+          onChange={(e) => setDescription(e.target.value)}
+          placeholder="e.g. Large pothole near the bus stop has damaged two vehicles. Water collects here when it rains."
+          rows={6}
+        />
+        <button
+          type="button"
+          onClick={toggleDictation}
+          className={`absolute bottom-3 right-3 flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-medium transition-colors ${
+            isDictating
+              ? 'bg-accent-red/20 text-accent-red animate-pulse border border-accent-red/30'
+              : 'bg-white/5 text-neutral-300 hover:bg-white/10 hover:text-white border border-white/10'
+          }`}
+          title={isDictating ? 'Stop dictating' : 'Start dictating'}
+        >
+          {isDictating ? (
+            <>
+              <Square size={12} fill="currentColor" />
+              Stop Dictating
+            </>
+          ) : (
+            <>
+              <Mic size={12} />
+              Dictate
+            </>
+          )}
+        </button>
+      </div>
 
       <div className="flex items-center justify-between mt-3">
         <p

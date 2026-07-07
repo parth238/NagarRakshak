@@ -96,7 +96,7 @@ export default function SubmissionForm() {
   const canProceed = () => {
     if (step === 0) return Boolean(imageBase64) || reportWithoutPhoto;
     if (step === 1) return lat != null && lng != null && wardId != null;
-    if (step === 2) return description.trim().length >= descriptionMinChars;
+    if (step === 2) return String(description ?? '').trim().length >= descriptionMinChars;
     return false;
   };
 

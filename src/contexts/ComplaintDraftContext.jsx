@@ -85,7 +85,17 @@ export function ComplaintDraftProvider({ children }) {
   const setLat = useCallback((lat) => setDraft((d) => ({ ...d, lat })), [setDraft]);
   const setLng = useCallback((lng) => setDraft((d) => ({ ...d, lng })), [setDraft]);
   const setAddress = useCallback((address) => setDraft((d) => ({ ...d, address })), [setDraft]);
-  const setDescription = useCallback((description) => setDraft((d) => ({ ...d, description })), [setDraft]);
+  const setDescription = useCallback(
+    (descriptionOrUpdater) =>
+      setDraft((d) => ({
+        ...d,
+        description:
+          typeof descriptionOrUpdater === 'function'
+            ? descriptionOrUpdater(d.description)
+            : descriptionOrUpdater,
+      })),
+    [setDraft]
+  );
   const setLanguage = useCallback((language) => setDraft((d) => ({ ...d, language })), [setDraft]);
   const setWardId = useCallback((wardId) => setDraft((d) => ({ ...d, wardId })), [setDraft]);
   const setNearestWard = useCallback((nearestWard) => setDraft((d) => ({ ...d, nearestWard })), [setDraft]);

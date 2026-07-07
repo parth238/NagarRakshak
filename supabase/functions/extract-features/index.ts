@@ -1,3 +1,4 @@
+// @ts-nocheck
 // extract-features — PROMPT-001, REPORT_2 Part VIII §23 / Part V §14.
 //
 // Converts raw submission text into structured, MCDA-ready features. This
@@ -28,7 +29,8 @@ Schema:
   "entities": string[],                // named things mentioned: school names, landmarks, facility types
   "location_mentions": string[],       // place names mentioned in the text (village/ward/landmark), not GPS
   "sentiment": "urgent" | "concerned" | "neutral" | "positive" | null,
-  "confidence": number                 // 0.0-1.0, your confidence in this extraction
+  "confidence": number,                // 0.0-1.0, your confidence in this extraction
+  "detected_language": string | null   // ISO 639-1 code of the primary language detected in the text (e.g., 'en', 'hi', 'te')
 }
 
 Do NOT include any field named priority, severity, rank, score, or urgency_level. Only the fields listed above.`;
@@ -71,6 +73,7 @@ function extractFeaturesLocally(text: string) {
     location_mentions: [],
     sentiment: urgent ? 'urgent' : t.trim() ? 'neutral' : null,
     confidence: match ? 0.4 : 0.2, // deliberately low — this is a keyword guess, not a validated extraction
+    detected_language: 'en', // fallback assumes english for basic keywords
   };
 }
 
@@ -94,10 +97,11 @@ function validateSchema(parsed: Record<string, unknown>): boolean {
   if ('confidence' in parsed && typeof parsed.confidence !== 'number') return false;
   if ('entities' in parsed && !isCleanStringList(parsed.entities)) return false;
   if ('location_mentions' in parsed && !isCleanStringList(parsed.location_mentions)) return false;
+  if ('detected_language' in parsed && typeof parsed.detected_language !== 'string' && parsed.detected_language !== null) return false;
   return true;
 }
 
-async function callGemini(text: string, language: string | null) {
+async function callGemini(text: string) {
   if (!GEMINI_API_KEY) return null;
 
   const controller = new AbortController();
@@ -114,7 +118,7 @@ async function callGemini(text: string, language: string | null) {
           contents: [
             {
               role: 'user',
-              parts: [{ text: `${SYSTEM_PROMPT}\n\nLanguage: ${language ?? 'unknown'}\nSubmission text:\n${text}` }],
+              parts: [{ text: `${SYSTEM_PROMPT}\n\nSubmission text:\n${text}` }],
             },
           ],
           // thinkingBudget: 0 disables gemini-2.5-flash's default "thinking" tokens, which
@@ -141,6 +145,7 @@ async function callGemini(text: string, language: string | null) {
       location_mentions: Array.isArray(parsed.location_mentions) ? parsed.location_mentions : [],
       sentiment: parsed.sentiment ?? null,
       confidence: typeof parsed.confidence === 'number' ? Math.max(0, Math.min(1, parsed.confidence)) : 0.5,
+      detected_language: parsed.detected_language ?? null,
     };
   } catch {
     return null;
@@ -185,9 +190,8 @@ Deno.serve(async (req: Request) => {
   }
 
   const text = payload.text ?? existing.raw_text ?? '';
-  payload.language = payload.language ?? existing.language;
 
-  let features = await callGemini(text ?? '', payload.language ?? null);
+  let features = await callGemini(text ?? '');
   let usedFallback = false;
   if (!features) {
     features = extractFeaturesLocally(text ?? '');
@@ -204,6 +208,7 @@ Deno.serve(async (req: Request) => {
       location_mentions: features.location_mentions,
       sentiment: features.sentiment,
       confidence: features.confidence,
+      language: features.detected_language,
       status,
     })
     .eq('id', payload.submission_id);

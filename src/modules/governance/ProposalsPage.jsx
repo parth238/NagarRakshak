@@ -18,47 +18,87 @@ const ROUTING_META = {
  * source-attributed score with a visible confidence level per proposal.
  */
 export default function ProposalsPage() {
+  const PAGE_SIZE = 15;
   const [proposals, setProposals] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [page, setPage] = useState(0);
+  const [hasMore, setHasMore] = useState(true);
   const [error, setError] = useState('');
 
-  useEffect(() => {
-    async function load() {
-      const { data: proposalRows, error: proposalError } = await supabase
-        .from('development_proposals')
-        .select('id, title, category, status, geographic_unit_id, geographic_units(name), priority_scores(total_score, confidence)')
-        .order('created_at', { ascending: false });
+  const loadProposals = async (pageIndex, isInitial = false) => {
+    if (isInitial) setLoading(true);
+    else setLoadingMore(true);
 
-      if (proposalError) {
-        setError(proposalError.message);
-        setLoading(false);
-        return;
-      }
+    const from = pageIndex * PAGE_SIZE;
+    const to = from + PAGE_SIZE - 1;
 
-      const { data: recommendationRows } = await supabase
-        .from('recommendations')
-        .select('id, proposal_id, routing, rank, created_at')
-        .order('created_at', { ascending: false });
+    // Fetch proposals with their priority scores. 
+    // We sort primarily by the priority score (using foreignTable) and fallback to created_at.
+    const { data: proposalRows, error: proposalError } = await supabase
+      .from('development_proposals')
+      .select(`
+        id, title, category, status, geographic_unit_id,
+        geographic_units(name),
+        priority_scores(total_score, confidence)
+      `)
+      .order('total_score', { foreignTable: 'priority_scores', ascending: false, nullsFirst: false })
+      .order('created_at', { ascending: false })
+      .range(from, to);
 
-      const latestRecommendationByProposal = new Map();
-      for (const rec of recommendationRows ?? []) {
-        if (!latestRecommendationByProposal.has(rec.proposal_id)) {
-          latestRecommendationByProposal.set(rec.proposal_id, rec);
-        }
-      }
-
-      const merged = (proposalRows ?? [])
-        .map((p) => ({
-          ...p,
-          score: Array.isArray(p.priority_scores) ? p.priority_scores[0] : p.priority_scores,
-          recommendation: latestRecommendationByProposal.get(p.id) ?? null,
-        }))
-        .sort((a, b) => (b.score?.total_score ?? -1) - (a.score?.total_score ?? -1));
-
-      setProposals(merged);
-      setLoading(false);
+    if (proposalError) {
+      setError(proposalError.message);
+      if (isInitial) setLoading(false);
+      else setLoadingMore(false);
+      return;
     }
-    load();
+
+    if (!proposalRows || proposalRows.length === 0) {
+      setHasMore(false);
+      if (isInitial) setLoading(false);
+      else setLoadingMore(false);
+      return;
+    }
+
+    // Fetch recommendations just for these proposals
+    const proposalIds = proposalRows.map(p => p.id);
+    const { data: recommendationRows } = await supabase
+      .from('recommendations')
+      .select('id, proposal_id, routing, rank, created_at')
+      .in('proposal_id', proposalIds)
+      .order('created_at', { ascending: false });
+
+    const latestRecommendationByProposal = new Map();
+    for (const rec of recommendationRows ?? []) {
+      if (!latestRecommendationByProposal.has(rec.proposal_id)) {
+        latestRecommendationByProposal.set(rec.proposal_id, rec);
+      }
+    }
+
+    const newProposals = proposalRows.map((p) => ({
+      ...p,
+      score: Array.isArray(p.priority_scores) ? p.priority_scores[0] : p.priority_scores,
+      recommendation: latestRecommendationByProposal.get(p.id) ?? null,
+    }));
+    
+    // Sort in JS as well just in case foreignTable ordering is ignored by some PostgREST versions
+    newProposals.sort((a, b) => (b.score?.total_score ?? -1) - (a.score?.total_score ?? -1));
+
+    if (isInitial) {
+      setProposals(newProposals);
+    } else {
+      setProposals(prev => [...prev, ...newProposals]);
+    }
+
+    setHasMore(proposalRows.length === PAGE_SIZE);
+    setPage(pageIndex);
+    
+    if (isInitial) setLoading(false);
+    else setLoadingMore(false);
+  };
+
+  useEffect(() => {
+    loadProposals(0, true);
   }, []);
 
   return (
@@ -127,6 +167,16 @@ export default function ProposalsPage() {
                 </Link>
               );
             })}
+            
+            {hasMore && (
+              <button 
+                onClick={() => loadProposals(page + 1)}
+                disabled={loadingMore}
+                className="btn-secondary w-full py-3 mt-4"
+              >
+                {loadingMore ? 'Loading more...' : 'Load more proposals'}
+              </button>
+            )}
           </div>
         )}
       </div>
